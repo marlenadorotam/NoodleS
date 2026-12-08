@@ -369,7 +369,10 @@ def _launch_editor(session_id):
         raise RuntimeError('Run the NoodleS bridge installer to register the editor location.')
     root = Path(config.read_text(encoding='utf-8'))
     script = root / 'NoodleS.pyw'
-    interpreter = root / '.venv' / 'Scripts' / 'pythonw.exe'
+    if sys.platform == 'win32':
+        interpreter = root / '.venv' / 'Scripts' / 'pythonw.exe'
+    else:
+        interpreter = root / '.venv' / 'bin' / 'python'
     if not root.is_absolute() or not script.is_file():
         raise RuntimeError('NoodleS was moved or removed. Reinstall the bridge from its current folder.')
     if not interpreter.is_file():

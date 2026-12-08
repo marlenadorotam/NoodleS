@@ -295,9 +295,17 @@ class PlacementNativeTests(unittest.TestCase):
         from unittest.mock import patch
 
         from serpentine3d.commands import base
-        from noodles.install_bridge import install
+        from noodles.install_bridge import RUNTIME, install
 
-        target = install(Path(self.folder.name) / 'isolated plugins')
+        folder = Path(self.folder.name).resolve()
+        target = install(folder / 'isolated plugins')
+        editor_path = target.parent / RUNTIME / 'editor-path.txt'
+        self.assertEqual(Path(editor_path.read_text(encoding='utf-8')),
+                         Path(__file__).resolve().parents[1])
+        root = folder / 'editor checkout'
+        root.mkdir()
+        (root / 'NoodleS.pyw').touch()
+        editor_path.write_text(str(root), encoding='utf-8')
         spec = importlib.util.spec_from_file_location('noodles_command_test', target)
         module = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(module)
@@ -308,19 +316,30 @@ class PlacementNativeTests(unittest.TestCase):
         self.assertFalse(command.repeatable)
         messages = []
         context = SimpleNamespace(echo=messages.append)
-        with (patch.object(self.ctx.window, '_noodles_bridge', self.bridge, create=True),
-              patch.object(module.subprocess, 'Popen') as launch):
-            list(command.fn(context))
-        root = Path(__file__).resolve().parents[1]
-        launch.assert_called_once()
-        self.assertEqual(launch.call_args.args[0], [str(root / '.venv' / 'Scripts' / 'pythonw.exe'),
-                                                   '-E', str(root / 'NoodleS.pyw'),
-                                                   '--bridge-session', self.bridge.session_id])
-        self.assertEqual(launch.call_args.kwargs['cwd'], root)
-        self.assertNotIn('QT_QPA_PLATFORM', launch.call_args.kwargs['env'])
-        self.assertEqual(messages, ['Starting NoodleS…'])
+        qt_environment = dict.fromkeys(
+            ('QT_PLUGIN_PATH', 'QT_QPA_PLATFORM_PLUGIN_PATH', 'QT_QPA_PLATFORM'), 'host-qt')
+        for platform, venv_dir, executable in (
+            ('win32', 'Scripts', 'pythonw.exe'),
+            ('linux', 'bin', 'python'),
+        ):
+            with self.subTest(platform=platform):
+                interpreter = root / '.venv' / venv_dir / executable
+                interpreter.parent.mkdir(parents=True)
+                interpreter.touch()
+                messages.clear()
+                with (patch.object(self.ctx.window, '_noodles_bridge', self.bridge, create=True),
+                      patch.object(module, 'sys', SimpleNamespace(platform=platform)),
+                      patch.dict(module.os.environ, qt_environment),
+                      patch.object(module.subprocess, 'Popen') as launch):
+                    list(command.fn(context))
+                launch.assert_called_once()
+                self.assertEqual(launch.call_args.args[0], [str(interpreter), '-E', str(root / 'NoodleS.pyw'),
+                                                           '--bridge-session', self.bridge.session_id])
+                self.assertEqual(launch.call_args.kwargs['cwd'], root)
+                self.assertTrue(qt_environment.keys().isdisjoint(launch.call_args.kwargs['env']))
+                self.assertEqual(messages, ['Starting NoodleS…'])
 
-        (target.parent / '_noodles_core' / 'editor-path.txt').unlink()
+        editor_path.unlink()
         messages.clear()
         with patch.object(self.ctx.window, '_noodles_bridge', self.bridge, create=True):
             list(command.fn(context))

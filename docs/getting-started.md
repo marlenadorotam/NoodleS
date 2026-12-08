@@ -49,6 +49,36 @@ py -3.12 -m noodles.uninstall
 
 If you use a custom Serpentine3D plugin folder, pass its path with `--destination` to both the bridge installer and the uninstaller. Both also read `SERP3D_PLUGIN_DIR` when you omit the option.
 
+## Linux setup
+
+Use a writable checkout on Linux. The reference setup pairs Python 3.12 with Serpentine3D on Linux. Download and install Serpentine3D separately to work with its CAD scene.
+
+### Start NoodleS
+
+Run `./Install_NoodleS.sh` from the repository folder. It creates a local Python environment and installs the dependencies and NoodleSBridge. To register `.noodles` files for your Linux account, see [Linux desktop integration](../LINUX.md#desktop-and-noodles-file-association). Start Serpentine3D for CAD features and run `./Launch_NoodleS.sh` to open the editor.
+
+For manual setup, run these commands from the repository folder. The bridge installation step is optional for data and math graphs.
+
+```bash
+python3 -m venv .venv
+.venv/bin/python -m pip install -r requirements.txt
+.venv/bin/python -m noodles.install_bridge
+.venv/bin/python -m noodles.install_file_association
+.venv/bin/python -m noodles
+```
+
+Run `./Launch_NoodleS.sh` for subsequent launches. To try **First Graph**, start with an empty Serpentine3D document and open the example from the terminal.
+
+```bash
+.venv/bin/python -m noodles "examples/First Graph.noodles"
+```
+
+After registering the file association, double-click a `.noodles` file in your file manager to open its graph in a new NoodleS window. If the checkout moves, rerun `noodles.install_file_association` with the Python interpreter in the new checkout to update the paths Linux uses.
+
+### Uninstall NoodleS
+
+`Uninstall_NoodleS.sh` currently exits before removing anything. See [the Linux uninstall workaround](../LINUX.md#uninstalling-workaround) to remove the local `.venv`, the bridge registered to this checkout, and any desktop integration you no longer need.
+
 ## Work with geometry
 
 - A supported geometry node in **Generate** mode assembles its results into one ParametricObject in Serpentine3D. **Properties** shows the parameters and output. The CAD object can carry its own name, layer, and color.

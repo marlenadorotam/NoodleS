@@ -4,6 +4,7 @@ import tempfile
 import unittest
 from unittest.mock import patch
 import uuid
+from xml.etree import ElementTree
 
 from noodles import install_bridge, install_file_association, uninstall
 
@@ -67,7 +68,7 @@ class BridgeUninstallTests(unittest.TestCase):
 
     def test_cleanup_removes_only_the_local_virtual_environment(self):
         with tempfile.TemporaryDirectory() as folder:
-            checkout = Path(folder)
+            checkout = Path(folder).resolve()
             environment = checkout / ".venv"
             environment.mkdir()
             (environment / "pyvenv.cfg").touch()
@@ -78,6 +79,45 @@ class BridgeUninstallTests(unittest.TestCase):
                 uninstall.uninstall(checkout, self.plugins)
             self.assertFalse(environment.exists())
             self.assertTrue(graph.is_file())
+
+
+@unittest.skipUnless(sys.platform.startswith("linux"), "Tests Linux desktop integration.")
+class LinuxFileAssociationTests(unittest.TestCase):
+    def test_install_and_remove_desktop_entry_and_mime_definition(self):
+        with tempfile.TemporaryDirectory() as folder:
+            home = Path(folder)
+            share = home / ".local" / "share"
+            desktop_file = share / "applications" / "noodles.desktop"
+            mime_file = share / "mime" / "packages" / "application-x-noodles-graph.xml"
+            other_desktop_file = desktop_file.with_name("other.desktop")
+            other_mime_file = mime_file.with_name("other.xml")
+            for other in (other_desktop_file, other_mime_file):
+                other.parent.mkdir(parents=True)
+                other.write_text("unrelated registration", encoding="utf-8")
+
+            with (patch.object(Path, "home", return_value=home),
+                  patch("subprocess.run") as run):
+                install_file_association.install()
+                desktop = desktop_file.read_text(encoding="utf-8").splitlines()
+                self.assertIn("[Desktop Entry]", desktop)
+                self.assertIn("MimeType=application/x-noodles-graph;", desktop)
+                command, = (line for line in desktop if line.startswith("Exec="))
+                self.assertEqual(command.split()[-2:], ["--", "%F"])
+                namespace = {"": "http://www.freedesktop.org/standards/shared-mime-info"}
+                mime_type = ElementTree.parse(mime_file).getroot().find("mime-type", namespace)
+                self.assertIsNotNone(mime_type)
+                self.assertEqual(mime_type.get("type"), "application/x-noodles-graph")
+                self.assertEqual([glob.get("pattern") for glob in mime_type.findall("glob", namespace)],
+                                 ["*.noodles"])
+                commands = [call.args[0] for call in run.call_args_list]
+                self.assertIn(["xdg-mime", "install", str(mime_file)], commands)
+                self.assertIn(["xdg-mime", "default", desktop_file.name, "application/x-noodles-graph"], commands)
+
+                install_file_association.uninstall(Path(sys.executable))
+                self.assertFalse(desktop_file.exists())
+                self.assertFalse(mime_file.exists())
+                for other in (other_desktop_file, other_mime_file):
+                    self.assertEqual(other.read_text(encoding="utf-8"), "unrelated registration")
 
 
 @unittest.skipUnless(sys.platform == "win32", "Tests Windows registry cleanup.")

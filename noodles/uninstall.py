@@ -17,7 +17,7 @@ def uninstall(project_root, destination=None):
         print("Removed NoodleSBridge.")
     else:
         print("No NoodleSBridge registered to this checkout.")
-    if install_file_association.uninstall(environment / "Scripts" / "pythonw.exe"):
+    if sys.platform == "win32" and install_file_association.uninstall(environment / "Scripts" / "pythonw.exe"):
         print("Removed the Windows file association for this checkout.")
     if environment.is_dir():
         shutil.rmtree(environment)
@@ -29,8 +29,8 @@ def main():
     parser.add_argument("--destination", type=Path, help="Serpentine3D plugin folder used at installation")
     args = parser.parse_args()
     project_root = Path(__file__).resolve().parents[1]
-    if sys.platform != "win32" or not (project_root / "NoodleS.pyw").is_file():
-        parser.error("Run this command from a Windows source checkout of NoodleS.")
+    if not (project_root / "NoodleS.pyw").is_file():
+        parser.error("Run this command from a source checkout of NoodleS.")
     if sys.prefix != sys.base_prefix and Path(sys.prefix).resolve() == project_root / ".venv":
         parser.error("Run with the system Python: py -3.12 -m noodles.uninstall")
     try:

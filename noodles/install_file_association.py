@@ -1,4 +1,4 @@
-"""Register .noodles files with Windows for the current user."""
+"""Register .noodles files for the current user."""
 import ctypes
 from pathlib import Path
 import sys
@@ -10,6 +10,11 @@ CLASSES = r'Software\Classes'
 CAPABILITIES = r'Software\NoodleS\Capabilities'
 REGISTERED_APPS = r'Software\RegisteredApplications'
 SHCNE_ASSOCCHANGED = 0x08000000
+
+# Linux / freedesktop.org
+MIME_TYPE = 'application/x-noodles-graph'
+DESKTOP_FILE_NAME = 'noodles.desktop'
+MIME_XML_NAME = 'application-x-noodles-graph.xml'
 
 
 def _application_values(interpreter):
@@ -37,9 +42,137 @@ def _application_values(interpreter):
     }
 
 
-def install():
-    if sys.platform != 'win32':
-        raise OSError('File association setup requires Windows.')
+def _linux_paths():
+    package = Path(__file__).resolve().parent
+    icon = package / 'noodles-icon.svg'
+    launcher = package.parent / 'NoodleS.pyw'
+    return package, icon, launcher
+
+
+def _linux_desktop_entry(interpreter, icon, launcher):
+    return (
+        '[Desktop Entry]\n'
+        'Name=NoodleS\n'
+        'Comment=Parametric graph editor for Serpentine3D\n'
+        f'Exec={interpreter} -E {launcher} -- %F\n'
+        f'Icon={icon}\n'
+        'Terminal=false\n'
+        'Type=Application\n'
+        'Categories=Graphics;CAD;\n'
+        f'MimeType={MIME_TYPE};\n'
+    )
+
+
+def _linux_mime_xml():
+    return (
+        '<?xml version="1.0"?>\n'
+        '<mime-info xmlns="http://www.freedesktop.org/standards/shared-mime-info">\n'
+        f'  <mime-type type="{MIME_TYPE}">\n'
+        '    <comment>NoodleS graph file</comment>\n'
+        f'    <glob pattern="*{EXTENSION}"/>\n'
+        '  </mime-type>\n'
+        '</mime-info>\n'
+    )
+
+
+def _linux_install():
+    import subprocess
+
+    package, icon, launcher = _linux_paths()
+    interpreter = Path(sys.executable)
+
+    for required in (interpreter, icon, launcher):
+        if not required.is_file():
+            raise FileNotFoundError(f'Required file is missing: {required}')
+
+    # Install MIME type definition.
+    mime_dir = Path.home() / '.local' / 'share' / 'mime' / 'packages'
+    mime_dir.mkdir(parents=True, exist_ok=True)
+    mime_file = mime_dir / MIME_XML_NAME
+    mime_file.write_text(_linux_mime_xml(), encoding='utf-8')
+
+    # Install desktop entry.
+    app_dir = Path.home() / '.local' / 'share' / 'applications'
+    app_dir.mkdir(parents=True, exist_ok=True)
+    desktop_file = app_dir / DESKTOP_FILE_NAME
+    desktop_file.write_text(
+        _linux_desktop_entry(interpreter, icon, launcher), encoding='utf-8'
+    )
+
+    # Register the MIME type and set NoodleS as the default handler.
+    try:
+        subprocess.run(
+            ['xdg-mime', 'install', str(mime_file)],
+            check=False, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+        )
+    except FileNotFoundError:
+        pass
+
+    try:
+        subprocess.run(
+            ['xdg-mime', 'default', DESKTOP_FILE_NAME, MIME_TYPE],
+            check=False, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+        )
+    except FileNotFoundError:
+        pass
+
+    try:
+        subprocess.run(
+            ['update-desktop-database', str(app_dir)],
+            check=False, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+        )
+    except FileNotFoundError:
+        pass
+
+    try:
+        subprocess.run(
+            ['update-desktop-database', str(mime_dir)],
+            check=False, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+        )
+    except FileNotFoundError:
+        pass
+
+
+def _linux_uninstall():
+    """Remove the Linux desktop integration for this checkout."""
+    import subprocess
+
+    app_dir = Path.home() / '.local' / 'share' / 'applications'
+    mime_dir = Path.home() / '.local' / 'share' / 'mime' / 'packages'
+
+    desktop_file = app_dir / DESKTOP_FILE_NAME
+    mime_file = mime_dir / MIME_XML_NAME
+
+    # Unset the default application first.
+    try:
+        subprocess.run(
+            ['xdg-mime', 'default', '', MIME_TYPE],
+            check=False, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+        )
+    except FileNotFoundError:
+        pass
+
+    desktop_file.unlink(missing_ok=True)
+    mime_file.unlink(missing_ok=True)
+
+    try:
+        subprocess.run(
+            ['update-desktop-database', str(app_dir)],
+            check=False, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+        )
+    except FileNotFoundError:
+        pass
+
+    try:
+        subprocess.run(
+            ['update-desktop-database', str(mime_dir)],
+            check=False, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+        )
+    except FileNotFoundError:
+        pass
+
+
+def _windows_install():
     import winreg
 
     interpreter = Path(sys.executable).with_name('pythonw.exe')
@@ -69,8 +202,7 @@ def install():
     ctypes.windll.shell32.SHChangeNotify(SHCNE_ASSOCCHANGED, 0, None, None)
 
 
-def uninstall(interpreter):
-    """Remove this checkout's current-user registration and leave other defaults."""
+def _windows_uninstall(interpreter):
     import winreg
 
     root = winreg.HKEY_CURRENT_USER
@@ -107,13 +239,28 @@ def uninstall(interpreter):
     return True
 
 
+def install():
+    if sys.platform == 'win32':
+        _windows_install()
+    else:
+        _linux_install()
+
+
+def uninstall(interpreter):
+    """Remove this checkout's current-user registration and leave other defaults."""
+    if sys.platform == 'win32':
+        return _windows_uninstall(interpreter)
+    _linux_uninstall()
+    return True
+
+
 def main():
     try:
         install()
     except OSError as exc:
         print(f'Unable to register NoodleS graphs: {exc}', file=sys.stderr)
         return 1
-    print('Registered .noodles files for this Windows account.')
+    print('Registered .noodles files for this account.')
     return 0
 
 
